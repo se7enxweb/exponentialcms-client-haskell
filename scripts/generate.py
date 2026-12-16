@@ -539,7 +539,9 @@ def api(contract, hash_):
         "  ( " + "\n  , ".join(exports),
         "  ) where",
         "",
+        "import Data.Aeson (Object)",
         "import Data.Text (Text)",
+        "import Data.Time (UTCTime)",
         "import ExponentialCMS.Internal.Request (Operation (..), perform, showBool, showInt)",
         "import ExponentialCMS.Models",
         "import ExponentialCMS.Types (Client, Error, Response (..))",
@@ -556,6 +558,11 @@ def api(contract, hash_):
         head.append(f"  {'[' if i == 0 else ','} {hs_string(op['id'])}")
     head += ["  ]", ""]
     text = "\n".join(head + body).rstrip() + "\n"
+    signatures = "\n".join(line for line in body if " :: " in line)
+    if not any(word in signatures for word in ("Object",)):
+        text = text.replace("import Data.Aeson (Object)\n", "")
+    if "UTCTime" not in signatures:
+        text = text.replace("import Data.Time (UTCTime)\n", "")
     for helper in ("showBool", "showInt"):
         if text.count(helper) == 1:
             text = text.replace(f", {helper}", "").replace(f"{helper}, ", "")

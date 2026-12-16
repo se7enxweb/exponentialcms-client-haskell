@@ -60,6 +60,7 @@ module ExponentialCMS.API
   , getVersionWithMeta
   ) where
 
+import Data.Aeson (Object)
 import Data.Text (Text)
 import ExponentialCMS.Internal.Request (Operation (..), perform, showInt)
 import ExponentialCMS.Models
