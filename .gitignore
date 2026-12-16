@@ -1,0 +1,7 @@
+/dist/
+/dist-newstyle/
+/.stack-work/
+/cabal.project.local*
+*.hi
+*.o
+/tmp/

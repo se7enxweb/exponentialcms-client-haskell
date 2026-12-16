@@ -1,0 +1,120 @@
+name: Release
+
+# A tag v<version> on main whose version is the one in exponentialcms-client.cabal becomes a GitHub release with the
+# source package and the Haddock documentation attached and, once the owner has set the repository secret
+# HACKAGE_API_TOKEN (OWNER-CHECKLIST.md), the package exponentialcms-client on Hackage with its documentation.
+# A published version is never changed or replaced; the next fix is the next version (the last position counts on:
+# 0.0.9, 0.0.10).
+
+on:
+  push:
+    tags: ['v*']
+  # A tag whose push started no run, or Hackage after the secret was set: run it by hand
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'The existing tag v<version> to release'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+env:
+  GHC_VERSION: "9.12"
+
+jobs:
+  github:
+    name: GitHub release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - name: The tag being released
+        run: |
+          echo "TAG=${{ github.event.inputs.tag || github.ref_name }}" >> "$GITHUB_ENV"
+          echo "VERSION=$(sed -n 's/^version: *\(.*\)$/\1/p' exponentialcms-client.cabal | head -1)" >> "$GITHUB_ENV"
+      - name: The tag is on main and is the version of exponentialcms-client.cabal
+        run: |
+          if [ "$TAG" != "v$VERSION" ]; then echo "::error::the tag $TAG is not v$VERSION"; exit 1; fi
+          git fetch --quiet origin main
+          git merge-base --is-ancestor "$(git rev-parse HEAD)" origin/main || { echo "::error::the tag is not on main"; exit 1; }
+      - uses: haskell-actions/setup@v2
+        with:
+          ghc-version: ${{ env.GHC_VERSION }}
+          cabal-version: latest
+      - run: cabal update
+      - run: cabal test --enable-tests --test-show-details=direct
+      - name: The source package and the documentation
+        run: |
+          cabal sdist
+          cabal haddock --haddock-for-hackage --haddock-hyperlink-source
+          mkdir -p dist
+          cp "dist-newstyle/sdist/exponentialcms-client-$VERSION.tar.gz" dist/
+          cp "dist-newstyle/exponentialcms-client-$VERSION-docs.tar.gz" dist/
+          (cd dist && sha256sum * > SHA256SUMS)
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: GitHub release with the package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "the release $TAG exists; it is never changed"; exit 0; fi
+          notes=$(awk "/^## $VERSION\$/{f=1;next} /^## /{f=0} f" CHANGELOG.md)
+          gh release create "$TAG" --title "$TAG" --notes "$notes" dist/*
+
+  hackage:
+    name: Hackage
+    needs: github
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - name: Publish only with the token, and never a version that is on Hackage already
+        env:
+          HACKAGE_API_TOKEN: ${{ secrets.HACKAGE_API_TOKEN }}
+        run: |
+          version=$(sed -n 's/^version: *\(.*\)$/\1/p' exponentialcms-client.cabal | head -1)
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          if [ -z "$HACKAGE_API_TOKEN" ]; then echo "::notice::HACKAGE_API_TOKEN is not set: Hackage is skipped (OWNER-CHECKLIST.md)"; echo "SKIP=1" >> "$GITHUB_ENV"; exit 0; fi
+          if curl -fsS -o /dev/null "https://hackage.haskell.org/package/exponentialcms-client-$version/exponentialcms-client.cabal"; then
+            echo "exponentialcms-client $version is on Hackage already"; echo "SKIP=1" >> "$GITHUB_ENV"
+          fi
+      # The files of the GitHub release, so Hackage gets exactly what was released there
+      - if: env.SKIP != '1'
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+        continue-on-error: true
+      - if: env.SKIP != '1'
+        name: The release files (from the GitHub release when the run is a later one)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$VERSION"
+          if [ ! -f "dist/exponentialcms-client-$VERSION.tar.gz" ]; then gh release download "$tag" --dir dist --clobber; fi
+          (cd dist && sha256sum -c SHA256SUMS)
+      - if: env.SKIP != '1'
+        name: Upload the package and its documentation
+        env:
+          HACKAGE_API_TOKEN: ${{ secrets.HACKAGE_API_TOKEN }}
+        run: |
+          curl -fsS -X POST -H "Authorization: X-ApiKey $HACKAGE_API_TOKEN" -H 'Accept: text/plain' \
+            -F "package=@dist/exponentialcms-client-$VERSION.tar.gz" https://hackage.haskell.org/packages/
+          curl -fsS -X PUT -H "Authorization: X-ApiKey $HACKAGE_API_TOKEN" -H 'Content-Type: application/x-tar' \
+            -H 'Content-Encoding: gzip' --data-binary "@dist/exponentialcms-client-$VERSION-docs.tar.gz" \
+            "https://hackage.haskell.org/package/exponentialcms-client-$VERSION/docs"
+          curl -fsS -o /dev/null "https://hackage.haskell.org/package/exponentialcms-client-$VERSION/exponentialcms-client.cabal" \
+            && echo "PASS exponentialcms-client $VERSION on Hackage"

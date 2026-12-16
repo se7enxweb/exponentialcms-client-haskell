@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # The newest GHC: the documentation, cabal check and the source package.
+  GHC_LATEST: "9.12"
+
+jobs:
+  # The contract in schema/ is valid OpenAPI 3.1 and the generated code is what it generates.
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install openapi-spec-validator==0.7.2
+      - run: python3 scripts/validate.py
+      - run: scripts/generate.sh
+      - name: The generated client is current
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then git status --short | head -40; git diff | head -100; echo "::error::run scripts/generate.sh and commit the result"; exit 1; fi
+
+  cabal:
+    name: cabal (GHC ${{ matrix.ghc }})
+    strategy:
+      fail-fast: false
+      matrix:
+        ghc: ["9.4", "9.6", "9.8", "9.10", "9.12"]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: haskell-actions/setup@v2
+        id: setup
+        with:
+          ghc-version: ${{ matrix.ghc }}
+          cabal-version: latest
+      - run: cabal update
+      - run: cabal build all --enable-tests --flags=examples --dry-run
+      - uses: actions/cache@v4
+        with:
+          path: ${{ steps.setup.outputs.cabal-store }}
+          key: cabal-${{ runner.os }}-${{ steps.setup.outputs.ghc-version }}-${{ hashFiles('dist-newstyle/cache/plan.json') }}
+          restore-keys: cabal-${{ runner.os }}-${{ steps.setup.outputs.ghc-version }}-
+      - run: cabal build all --enable-tests --flags=examples --only-dependencies
+      # The package itself without a warning
+      - run: cabal build all --enable-tests --flags=examples --ghc-options=-Werror
+      - run: cabal test --enable-tests --flags=examples --test-show-details=direct
+
+  stack:
+    name: stack (Stackage LTS 22)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: haskell-actions/setup@v2
+        with:
+          enable-stack: true
+          stack-no-global: true
+          stack-version: latest
+      - uses: actions/cache@v4
+        with:
+          path: ~/.stack
+          key: stack-${{ runner.os }}-${{ hashFiles('stack.yaml', 'exponentialcms-client.cabal') }}
+          restore-keys: stack-${{ runner.os }}-
+      - run: stack --install-ghc test --flag exponentialcms-client:examples
+
+  # The documentation as Hackage shows it, cabal check, and the source package, built and tested from itself.
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: haskell-actions/setup@v2
+        with:
+          ghc-version: ${{ env.GHC_LATEST }}
+          cabal-version: latest
+      - run: cabal update
+      - run: cabal check
+      - run: cabal sdist
+      - run: cabal haddock --haddock-for-hackage --haddock-hyperlink-source
+      - name: The source package builds and tests by itself
+        run: |
+          mkdir -p "$RUNNER_TEMP/sdist"
+          tar -xzf dist-newstyle/sdist/exponentialcms-client-*.tar.gz -C "$RUNNER_TEMP/sdist"
+          cd "$RUNNER_TEMP"/sdist/exponentialcms-client-*
+          cabal test --enable-tests --test-show-details=direct
+
+  reuse:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: fsfe/reuse-action@v5

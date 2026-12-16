@@ -1,0 +1,98 @@
+cabal-version: 2.2
+name:          exponentialcms-client
+version:       0.0.1
+synopsis:      Client of the Exponential CMS content REST API, generated from its OpenAPI contract
+description:
+  The Haskell client of the Exponential content REST API (@\/api\/content\/v1@), generated from the kernel's
+  headless contract (OpenAPI 3.1): a record with aeson instances for every schema, a function for every
+  operation (with a variant that gives the headers of the answer), errors as values with the RFC 9457 problem
+  details of the API, ETags for conditional requests, bearer tokens and API keys. On http-client and
+  http-client-tls; a transport of your own (or a stub in tests) takes its place.
+  .
+  Start with "ExponentialCMS".
+
+license:       MIT OR LGPL-2.1-or-later OR GPL-2.0-or-later
+license-files:
+  LICENSE-MIT
+  LICENSE-LGPL-2.1-or-later
+  LICENSE-GPL-2.0-or-later
+
+author:        7x (se7enx.com)
+maintainer:    info@se7enx.com
+copyright:     2026 7x (se7enx.com); Exponential Foundation and 7x
+homepage:      https://github.com/se7enxweb/exponentialcms-client-haskell
+bug-reports:   https://github.com/se7enxweb/exponentialcms-client-haskell/issues
+category:      Web, Network
+build-type:    Simple
+tested-with:
+  GHC ==9.4.8 || ==9.6.7 || ==9.8.4 || ==9.10.2 || ==9.12.2
+
+extra-doc-files:
+  CHANGELOG.md
+  LICENSING.md
+  README.md
+
+extra-source-files:
+  schema/exponential-core.openapi.json
+  schema/SOURCE.json
+  test/fixtures/*.json
+
+source-repository head
+  type:     git
+  location: https://github.com/se7enxweb/exponentialcms-client-haskell.git
+
+flag examples
+  description: Build the example program exponentialcms-children.
+  default:     False
+  manual:      True
+
+common shared
+  default-language: Haskell2010
+  ghc-options:      -Wall -Wcompat -Widentities -Wredundant-constraints
+
+library
+  import:          shared
+  hs-source-dirs:  src
+  exposed-modules:
+    ExponentialCMS
+    ExponentialCMS.API
+    ExponentialCMS.Client
+    ExponentialCMS.Models
+    ExponentialCMS.Types
+
+  other-modules:   ExponentialCMS.Internal.Request
+  build-depends:
+    , aeson             >=2.0     && <2.3
+    , base              >=4.17    && <5
+    , bytestring        >=0.11    && <0.13
+    , case-insensitive  >=1.2     && <1.3
+    , http-client       >=0.7.13  && <0.8
+    , http-client-tls   >=0.3.6   && <0.4
+    , http-types        >=0.12.3  && <0.13
+    , text              >=1.2.5   && <2.2
+    , time              >=1.12    && <1.15
+
+test-suite spec
+  import:         shared
+  type:           exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is:        Spec.hs
+  build-depends:
+    , aeson
+    , base
+    , bytestring
+    , exponentialcms-client
+    , hspec                  >=2.10 && <2.12
+    , text
+    , time
+
+executable exponentialcms-children
+  import:         shared
+  hs-source-dirs: examples
+  main-is:        Children.hs
+  if !flag(examples)
+    buildable: False
+  build-depends:
+    , base
+    , exponentialcms-client
+    , text
