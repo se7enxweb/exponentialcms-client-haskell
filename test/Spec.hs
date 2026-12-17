@@ -53,7 +53,7 @@ main :: IO ()
 main = hspec $ do
   describe "the generated contract" $ do
     it "has every operation and the schema hash" $ do
-      operations `shouldContain` ["getContent", "listChildren", "search", "getVersion"]
+      mapM_ (\op -> operations `shouldSatisfy` elem op) ["getContent", "listChildren", "search", "getVersion"]
       T.length schemaHash `shouldBe` 12
 
     it "decodes and encodes a content without losing anything" $ do

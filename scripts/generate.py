@@ -426,7 +426,28 @@ def encoder(ir):
     return {"Text": "id", "Int": "showInt", "Bool": "showBool"}[ir[1]]
 
 
+def model_names(contract):
+    """Every name ExponentialCMS.Models brings into scope, so an argument never shadows one."""
+    names = set()
+    for name, entry in contract.types.items():
+        prefix = camel(name)
+        if entry[0] == "record":
+            names.update(prefix + pascal(pname) for pname, _, _ in entry[1])
+            names.add(f"{prefix}JsonNames")
+        elif entry[0] == "enum":
+            names.update({f"{prefix}ToText", f"{prefix}FromText"})
+    return names
+
+
 def api(contract, hash_):
+    taken = model_names(contract) | {camel(op["id"]) for op in contract.operations} | {"schemaHash", "operations"}
+
+    def var(name):
+        v = camel(name)
+        while v in KEYWORDS or v in taken:
+            v += "'"
+        return v
+
     exports = ["schemaHash", "operations"]
     body = []
     for ename, (values, description) in contract.param_enums.items():

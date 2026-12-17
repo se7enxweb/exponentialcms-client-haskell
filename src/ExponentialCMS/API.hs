@@ -282,18 +282,18 @@ defaultGetLocationParams = GetLocationParams Nothing Nothing Nothing
 --
 -- The answer only; 'getLocationWithMeta' gives its headers too.
 getLocation :: Client -> Int -> GetLocationParams -> IO (Either Error Content)
-getLocation client locationId params =
-  fmap (fmap responseValue) (getLocationWithMeta client locationId params)
+getLocation client locationId' params =
+  fmap (fmap responseValue) (getLocationWithMeta client locationId' params)
 
 -- | GET \/locations\/{locationId}, with the headers of the answer ('ExponentialCMS.Types.Meta').
 getLocationWithMeta :: Client -> Int -> GetLocationParams -> IO (Either Error (Response Content))
-getLocationWithMeta client locationId params =
+getLocationWithMeta client locationId' params =
   perform
     client
     Operation
       { operationId = "getLocation"
       , operationMethod = "GET"
-      , operationPath = ["locations", showInt locationId]
+      , operationPath = ["locations", showInt locationId']
       , operationQuery =
           [ ("lang", getLocationLang params)
           , ("imageAliases", getLocationImageAliases params)
@@ -336,19 +336,19 @@ defaultListChildrenParams = ListChildrenParams Nothing Nothing Nothing Nothing N
 --
 -- The answer only; 'listChildrenWithMeta' gives its headers too.
 listChildren :: Client -> Int -> ListChildrenParams -> IO (Either Error ContentPage)
-listChildren client locationId params =
-  fmap (fmap responseValue) (listChildrenWithMeta client locationId params)
+listChildren client locationId' params =
+  fmap (fmap responseValue) (listChildrenWithMeta client locationId' params)
 
 -- | GET \/locations\/{locationId}\/children, with the headers of the answer
 -- ('ExponentialCMS.Types.Meta').
 listChildrenWithMeta :: Client -> Int -> ListChildrenParams -> IO (Either Error (Response ContentPage))
-listChildrenWithMeta client locationId params =
+listChildrenWithMeta client locationId' params =
   perform
     client
     Operation
       { operationId = "listChildren"
       , operationMethod = "GET"
-      , operationPath = ["locations", showInt locationId, "children"]
+      , operationPath = ["locations", showInt locationId', "children"]
       , operationQuery =
           [ ("lang", listChildrenLang params)
           , ("imageAliases", listChildrenImageAliases params)
