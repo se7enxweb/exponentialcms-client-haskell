@@ -1,7 +1,7 @@
 name: Contract
 
 # Keeps the client generated from the kernel's current contract: daily (and on demand, with a kernel ref) it takes
-# share/api/exponential-core.openapi.json of se7enxweb/exponential, validates it as OpenAPI 3.1, regenerates the client
+# share/api/exponential-core.openapi.json of se7enxweb/exponential (CONTRACT, default core in scripts/), validates it as OpenAPI 3.1, regenerates the client
 # and opens a pull request when the contract changed. A release is a tag v<version> on main
 # (release.yml).
 
@@ -29,7 +29,7 @@ jobs:
       - run: pip install openapi-spec-validator==0.7.2
       - run: scripts/sync-contract.sh "${{ github.event.inputs.ref || 'main' }}"
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
       - run: python3 scripts/validate.py
       - run: scripts/generate.sh
       - name: Pull request when the contract changed
@@ -38,10 +38,18 @@ jobs:
         run: |
           if [ -z "$(git status --porcelain -- . ':!schema/SOURCE.json')" ]; then echo "PASS the client is current"; exit 0; fi
           hash=$(python3 -c 'import json; print(json.load(open("schema/SOURCE.json"))["schemaHash"])')
-          branch="contract-$hash"
-          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then echo "the pull request for $hash exists"; exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # run by hand on another branch (a pull request that changes the generator settings): the regenerated client
+          # is committed to that branch
+          if [ "$GITHUB_REF_NAME" != main ]; then
+            git add -A
+            git commit -m "Updated: The client is generated from the kernel contract $hash"
+            git push origin "HEAD:$GITHUB_REF_NAME"
+            exit 0
+          fi
+          branch="contract-$hash"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then echo "the pull request for $hash exists"; exit 0; fi
           git checkout -b "$branch"
           git add -A
           git commit -m "Updated: The client is generated from the kernel contract $hash"

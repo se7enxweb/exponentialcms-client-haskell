@@ -10,10 +10,11 @@ module ExponentialCMS.Internal.Request
   , readMeta
   , showInt
   , showBool
+  , commaList
   ) where
 
 import Control.Exception (IOException, catch)
-import Data.Aeson (FromJSON, Value (Object), eitherDecode, fromJSON)
+import Data.Aeson (FromJSON, Value (Object), eitherDecode, encode, fromJSON)
 import qualified Data.Aeson as Aeson
 import qualified Data.Aeson.KeyMap as KM
 import qualified Data.ByteString.Builder as BB
@@ -37,6 +38,8 @@ data Operation = Operation
   , operationHeaders :: ![(Text, Maybe Text)]
   , operationAcceptsLanguage :: !Bool
   , operationAcceptsImageAliases :: !Bool
+  , operationBody :: !(Maybe Value)
+  -- ^ The JSON request body, sent as @application\/json@.
   }
 
 accept :: Text
@@ -45,6 +48,10 @@ accept = "application/json, application/problem+json"
 -- | A parameter value as the API reads it.
 showInt :: Int -> Text
 showInt = T.pack . show
+
+-- | A list parameter as the API reads it: comma separated (style form, explode false).
+commaList :: (a -> Text) -> [a] -> Text
+commaList render = T.intercalate "," . map render
 
 -- | A parameter value as the API reads it.
 showBool :: Bool -> Text
@@ -69,6 +76,7 @@ requestHeaders :: Client -> Operation -> [(Text, Text)]
 requestHeaders client op =
   [("Accept", accept), ("User-Agent", clientUserAgent client)]
     <> maybe [] (\token -> [("Authorization", "Bearer " <> token)]) (clientToken client)
+    <> maybe [] (const [("Content-Type", "application/json")]) (operationBody op)
     <> mapMaybe (\(name, value) -> fmap ((,) name) value) (operationHeaders op)
 
 -- | Sends the operation and reads its answer as the type of the contract.
@@ -79,6 +87,7 @@ perform client op = do
           { rawMethod = operationMethod op
           , rawUrl = buildUrl client op
           , rawRequestHeaders = requestHeaders client op
+          , rawRequestBody = fmap encode (operationBody op)
           }
   outcome <-
     fmap Right (clientTransport client request)

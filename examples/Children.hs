@@ -34,4 +34,4 @@ main = do
   where
     line item =
       TIO.putStrLn
-        (T.intercalate "\t" [T.pack (show (Exp.contentBaseId item)), Exp.contentBaseClassIdentifier item, Exp.contentBaseName item])
+        (T.intercalate "\t" [T.pack (show (Exp.contentId item)), Exp.contentClassIdentifier' item, Exp.contentName item])

@@ -1,24 +1,34 @@
 #!/usr/bin/env python3
-"""Generates the Haskell client from the kernel's core contract.
+"""Generates the Haskell client from one of the kernel's contracts.
 
-Reads schema/exponential-core.openapi.json (OpenAPI 3.1) and writes src/ExponentialCMS/Models.hs (a record or a sum
+Reads schema/exponential-$CONTRACT.openapi.json (OpenAPI 3.1; CONTRACT=core|extended as in scripts/sync-contract.sh,
+default core) and writes src/ExponentialCMS/Models.hs (a record or a sum
 type for every schema, with aeson instances: Generic deriving for the records, with a field-label table) and
-src/ExponentialCMS/API.hs (a function for every operation, a record of its optional parameters, and the schema hash).
+src/ExponentialCMS/API.hs (a function for every operation, GET, POST, PUT, PATCH and DELETE, with a JSON request
+body as the record of its schema, a record of its optional parameters, and the schema hash).
 Never edit those files: change this generator and run scripts/generate.sh.
 
 A construct of the contract this generator does not know is an error, never a guess: when the kernel's contract
 starts using one, CI fails here and the generator learns it in the same pull request.
 """
 import json
+import os
 import pathlib
 import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SCHEMA = ROOT / "schema" / "exponential-core.openapi.json"
+# CONTRACT=core|extended picks the kernel document, as in scripts/sync-contract.sh (default core)
+CONTRACT = os.environ.get("CONTRACT", "core")
+if CONTRACT not in ("core", "extended"):
+    sys.exit(f"FAIL CONTRACT={CONTRACT}: use core or extended")
+SCHEMA = ROOT / "schema" / f"exponential-{CONTRACT}.openapi.json"
 MODELS_HS = ROOT / "src" / "ExponentialCMS" / "Models.hs"
 API_HS = ROOT / "src" / "ExponentialCMS" / "API.hs"
-DOC_KEYS = {"description", "format", "minimum", "maximum", "deprecated", "example", "examples", "title", "default"}
+# keywords that document or validate a value; the types do not need them
+DOC_KEYS = {"description", "format", "minimum", "maximum", "deprecated", "example", "examples", "title", "default",
+            "pattern", "minLength", "maxLength", "minItems", "maxItems", "uniqueItems", "exclusiveMinimum",
+            "exclusiveMaximum", "readOnly", "writeOnly"}
 KEYWORDS = {"case", "class", "data", "default", "deriving", "do", "else", "foreign", "if", "import", "in", "infix",
             "infixl", "infixr", "instance", "let", "module", "newtype", "of", "then", "type", "where", "forall",
             "mdo", "rec", "proc", "pattern", "family", "role", "client", "params", "perform", "value"}
@@ -100,11 +110,19 @@ class Contract:
         self.schemas = components.get("schemas", {})
         self.parameters = components.get("parameters", {})
         self.responses = components.get("responses", {})
+        # an inline record or enum is <owner><Property>, numbered when another schema has that name; the same schema
+        # always gets the same type
+        self.taken = {pascal(n) for n in self.schemas}
+        self.named = {}
+        self.in_body = False
+        self.request_types = set()  # the inline request bodies and the records in them: Nothing is left out
         for name, schema in self.schemas.items():
             self.component(name, schema)
         self.operations = []
         for path, item in document["paths"].items():
             for method, op in item.items():
+                if method == "parameters":
+                    continue
                 if method not in {"get", "post", "put", "patch", "delete", "head", "options"}:
                     fail(f"{path}: the generator does not know the path item key {method}")
                 self.operations.append(self.operation(path, method, op))
@@ -114,6 +132,19 @@ class Contract:
             fail(f"two types are named {name}")
         self.types[name] = entry
         self.order.append(name)
+        if self.in_body:
+            self.request_types.add(name)
+
+    def claim(self, name, schema):
+        """The type of an inline schema: (name, True) the first time, (its name, False) when it has one already."""
+        if id(schema) in self.named:
+            return self.named[id(schema)], False
+        base, n = name, 2
+        while name in self.taken:
+            name, n = f"{base}{n}", n + 1
+        self.taken.add(name)
+        self.named[id(schema)] = name
+        return name, True
 
     def ref_name(self, ref):
         prefix = "#/components/schemas/"
@@ -130,6 +161,7 @@ class Contract:
                 fail(f"{name}: allOf is supported with one $ref only")
             self.register(tname, ("alias", ("ref", self.ref_name(parts[0]["$ref"])), schema.get("description")))
             return
+        self.named[id(schema)] = tname
         ir = self.parse(schema, tname, None)
         if ir not in (("ref", tname),):
             self.register(tname, ("alias", ir, schema.get("description")))
@@ -142,20 +174,22 @@ class Contract:
         if "$ref" in schema:
             check_keys(schema, {"$ref"}, where)
             return ("ref", self.ref_name(schema["$ref"]))
-        if "oneOf" in schema:
-            check_keys(schema, {"oneOf"}, where)
-            options = schema["oneOf"]
-            others = [o for o in options if o != {"type": "null"}]
-            if len(options) != 2 or len(others) != 1:
-                fail(f"{where}: oneOf is supported as one schema or null only")
-            return self.nullable(self.parse(others[0], context, prop))
+        for key in ("oneOf", "anyOf"):
+            if key in schema:
+                check_keys(schema, {key}, where)
+                options = schema[key]
+                others = [o for o in options if o.get("type") != "null"]
+                if len(others) == 1:
+                    inner = self.parse(others[0], context, prop)
+                    return self.nullable(inner) if len(others) != len(options) else inner
+                return ("value",)  # several shapes: the JSON value as it came
         kind = schema.get("type")
         nullable = False
         if isinstance(kind, list):
             kinds = [k for k in kind if k != "null"]
             nullable = len(kinds) != len(kind)
             if len(kinds) != 1:
-                fail(f"{where}: a union of types {kind} is not supported")
+                return ("value",)  # several types: the JSON value as it came
             kind = kinds[0]
         if schema.get("format") not in FORMATS:
             fail(f"{where}: the format {schema.get('format')!r} is not known")
@@ -164,17 +198,27 @@ class Contract:
             values = [v for v in schema["enum"] if v is not None]
             if kind != "string" or not all(isinstance(v, str) for v in values):
                 fail(f"{where}: only string enums are supported")
-            name = context + (pascal(prop) if prop else "")
-            if prop is None and name in self.types:
-                fail(f"two types are named {name}")
-            self.register(name, ("enum", values, schema.get("description")))
+            if prop is None:
+                name = context
+                if name in self.types:
+                    fail(f"two types are named {name}")
+                self.register(name, ("enum", values, schema.get("description")))
+            else:
+                name, new = self.claim(context + pascal(prop), schema)
+                if new:
+                    self.register(name, ("enum", values, schema.get("description")))
             ir = ("ref", name)
         elif kind == "object":
             check_keys(schema, {"type", "properties", "required", "additionalProperties"}, where)
-            if "properties" in schema:
-                if schema.get("additionalProperties") not in (None, False):
-                    fail(f"{where}: properties with additionalProperties are not supported")
-                name = context + (pascal(prop) if prop else "")
+            extra = schema.get("additionalProperties")
+            if schema.get("properties"):
+                # the properties the contract names; members beyond them (additionalProperties) are not read
+                if prop is None:
+                    name = context
+                else:
+                    name, new = self.claim(context + pascal(prop), schema)
+                    if not new:
+                        return self.nullable(("ref", name)) if nullable else ("ref", name)
                 required = set(schema.get("required", []))
                 unknown = required - set(schema["properties"])
                 if unknown:
@@ -188,9 +232,9 @@ class Contract:
                     fields.append((pname, pir, description))
                 self.register(name, ("record", fields, schema.get("description")))
                 ir = ("ref", name)
+            elif isinstance(extra, dict) and extra:
+                ir = ("map", self.parse(extra, context, (prop or "") + "Value"))
             else:
-                if schema.get("additionalProperties") not in (None, True):
-                    fail(f"{where}: typed additionalProperties are not supported")
                 ir = ("object",)
         elif kind == "array":
             check_keys(schema, {"type", "items"}, where)
@@ -228,14 +272,14 @@ class Contract:
 
     def operation(self, path, method, op):
         where = f"{method.upper()} {path}"
-        check_keys(op, {"operationId", "summary", "tags", "parameters", "responses", "security"}, where)
+        check_keys(op, {"operationId", "summary", "tags", "parameters", "responses", "security", "requestBody"}, where)
         if "operationId" not in op:
             fail(f"{where}: no operationId")
         name = op["operationId"]
         params = []
         for raw in op.get("parameters", []):
             component, p = self.parameter(raw, where)
-            check_keys(p, {"name", "in", "required", "schema"}, f"{where} parameter")
+            check_keys(p, {"name", "in", "required", "schema", "style", "explode"}, f"{where} parameter")
             location = p["in"]
             if location not in ("path", "query", "header"):
                 fail(f"{where}: parameters in {location} are not supported")
@@ -249,15 +293,39 @@ class Contract:
                     fail(f"{where}: the parameter enum {ename} has the name of a schema")
                 self.param_enums[ename] = (values, p.get("description"))
                 ir = ("penum", ename)
+            elif schema.get("type") == "array":
+                # a list, comma separated (style form, explode false)
+                check_keys(schema, {"type", "items"}, f"{where} parameter {p['name']}")
+                if p.get("style", "form") != "form" or p.get("explode", True):
+                    fail(f"{where}: the list parameter {p['name']} is not style form, explode false")
+                kind = schema.get("items", {}).get("type")
+                if kind not in ("string", "integer"):
+                    fail(f"{where}: parameter {p['name']} is a list of {kind!r}")
+                ir = ("plist", ("prim", {"string": "Text", "integer": "Int"}[kind]))
             else:
                 check_keys(schema, {"type"}, f"{where} parameter {p['name']}")
                 kind = schema.get("type")
+                if isinstance(kind, list):
+                    kinds = [k for k in kind if k != "null"]
+                    kind = kinds[0] if len(kinds) == 1 else None  # a parameter that may be null is one not sent
                 if kind not in ("string", "integer", "boolean"):
                     fail(f"{where}: parameter {p['name']} of type {kind!r} is not supported")
                 ir = ("prim", {"string": "Text", "integer": "Int", "boolean": "Bool"}[kind])
             required = bool(p.get("required")) or location == "path"
             params.append({"name": p["name"], "in": location, "required": required, "ir": ir,
                            "description": p.get("description")})
+        body = None
+        if "requestBody" in op:
+            request = op["requestBody"]
+            check_keys(request, {"required", "content"}, f"{where} request body")
+            content = request.get("content", {})
+            if set(content) != {"application/json"}:
+                fail(f"{where}: the request body must be application/json")
+            self.in_body = True
+            body_ir = self.parse(content["application/json"]["schema"], pascal(name) + "Request", None)
+            self.in_body = False
+            body = {"ir": body_ir if request.get("required") else self.nullable(body_ir),
+                    "description": request.get("description")}
         responses = op.get("responses", {})
         ok = [code for code in responses if code.startswith("2")]
         if ok != ["200"]:
@@ -283,7 +351,7 @@ class Contract:
             else:
                 segments.append(("text", segment))
         names = {p["name"] for p in params}
-        return {"id": name, "method": method.upper(), "path": path, "segments": segments, "params": params,
+        return {"id": name, "method": method.upper(), "path": path, "segments": segments, "params": params, "body": body,
                 "result": result, "summary": op.get("summary") or op.get("description"),
                 "language": "lang" in names, "image_aliases": "imageAliases" in names}
 
@@ -298,7 +366,12 @@ def hs_type(ir, top=True):
         return ir[1]
     if kind == "object":
         return "Object"
-    if kind == "list":
+    if kind == "value":
+        return "Value"
+    if kind == "map":
+        inner = hs_type(ir[1], top=False)
+        return f"KM.KeyMap {inner}" if top else f"(KM.KeyMap {inner})"
+    if kind in ("list", "plist"):
         return f"[{hs_type(ir[1])}]"
     if kind == "maybe":
         inner = hs_type(ir[1], top=False)
@@ -314,6 +387,23 @@ def strict(ir):
 
 def models(contract, hash_):
     exports, body = [], []
+    # record fields share one name space in the module: when two records give one field name (Content.classIdentifier
+    # and ContentClass.identifier), the record whose own name is longer keeps it and the other gets a '
+    candidates = {}
+    for name in contract.order:
+        if contract.types[name][0] == "record":
+            for pname, _, _ in contract.types[name][1]:
+                candidates.setdefault(camel(name) + pascal(pname), []).append((name, pname))
+    field_of, field_names = {}, set(candidates)
+    for fname, owners in candidates.items():
+        owners.sort(key=lambda owner: -len(owner[0]))
+        field_of[owners[0]] = fname
+        for owner in owners[1:]:
+            other = fname + "'"
+            while other in field_names:
+                other += "'"
+            field_names.add(other)
+            field_of[owner] = other
     for name in contract.order:
         entry = contract.types[name]
         if entry[0] == "alias":
@@ -322,9 +412,14 @@ def models(contract, hash_):
         elif entry[0] == "enum":
             values, description = entry[1], entry[2]
             exports += [f"{name} (..)", f"{camel(name)}ToText", f"{camel(name)}FromText"]
-            cons = [(name + pascal(v), v) for v in values]
-            if len({c for c, _ in cons}) != len(cons):
-                fail(f"{name}: two values give one constructor")
+            cons = []
+            seen = {f"{name}Unknown"}
+            for v in values:
+                c = name + pascal(v)
+                while c in seen:
+                    c += "'"
+                seen.add(c)
+                cons.append((c, v))
             body += doc(description or f"The values of {name}.")
             body.append(f"data {name}")
             for i, (c, v) in enumerate(cons):
@@ -353,7 +448,7 @@ def models(contract, hash_):
             body.append(f"data {name} = {name}")
             table = []
             for i, (pname, pir, pdesc) in enumerate(fields):
-                fname = prefix + pascal(pname)
+                fname = field_of[(name, pname)]
                 table.append((fname, pname))
                 body.append(f"  {'{' if i == 0 else ','} {fname} :: {strict(pir)}")
                 body += doc(pdesc or f"The JSON property {pname}.", "    ", "^")
@@ -368,19 +463,21 @@ def models(contract, hash_):
             for i, (fname, pname) in enumerate(table):
                 body.append(f"  {'[' if i == 0 else ','} ({hs_string(fname)}, {hs_string(pname)})")
             body += ["  ]", ""]
+            # a request body leaves out what is Nothing, so that it keeps its value on the server
+            options = "requestOptions" if name in contract.request_types else "recordOptions"
             body += [f"instance FromJSON {name} where",
-                     f"  parseJSON = genericParseJSON (recordOptions {prefix}JsonNames)", "",
+                     f"  parseJSON = genericParseJSON ({options} {prefix}JsonNames)", "",
                      f"instance ToJSON {name} where",
-                     f"  toJSON = genericToJSON (recordOptions {prefix}JsonNames)",
-                     f"  toEncoding = genericToEncoding (recordOptions {prefix}JsonNames)", ""]
+                     f"  toJSON = genericToJSON ({options} {prefix}JsonNames)",
+                     f"  toEncoding = genericToEncoding ({options} {prefix}JsonNames)", ""]
     head = [
-        f"-- Generated by scripts/generate.py from schema/exponential-core.openapi.json (schema {hash_}).",
+        f"-- Generated by scripts/generate.py from schema/exponential-{CONTRACT}.openapi.json (schema {hash_}).",
         "-- Never edit this file: change the generator and run scripts/generate.sh.",
         "{-# LANGUAGE DeriveGeneric #-}",
         "{-# LANGUAGE OverloadedStrings #-}",
         "",
         "-- | The value types of the Exponential content REST API: a record for every object schema of the kernel's",
-        "-- core contract (aeson instances through Generic deriving, with the JSON names of the contract), and a sum",
+        f"-- {CONTRACT} contract (aeson instances through Generic deriving, with the JSON names of the contract), and a sum",
         "-- type for every enum, which keeps a value it does not know as @...Unknown@.",
         "module ExponentialCMS.Models",
         "  ( " + "\n  , ".join(exports),
@@ -391,13 +488,14 @@ def models(contract, hash_):
         "  , Object",
         "  , Options (..)",
         "  , ToJSON (..)",
-        "  , Value (String)",
+        "  , Value (..)",
         "  , defaultOptions",
         "  , genericParseJSON",
         "  , genericToEncoding",
         "  , genericToJSON",
         "  , withText",
         "  )",
+        "import qualified Data.Aeson.KeyMap as KM",
         "import Data.Maybe (fromMaybe)",
         "import Data.Text (Text)",
         "import Data.Time (UTCTime)",
@@ -410,12 +508,19 @@ def models(contract, hash_):
         "    , omitNothingFields = False",
         "    }",
         "",
+        "requestOptions :: [(String, String)] -> Options",
+        "requestOptions table = (recordOptions table) {omitNothingFields = True}",
+        "",
     ]
+    if not contract.request_types:
+        head = head[:-3]
     uses_object = any("Object" in line for line in body)
     if not uses_object:
         head = [line for line in head if line != "  , Object"]
     if not any("UTCTime" in line for line in body):
         head = [line for line in head if "UTCTime" not in line]
+    if not any("KM.KeyMap" in line for line in body):
+        head = [line for line in head if "Data.Aeson.KeyMap" not in line]
     return "\n".join(head + body).rstrip() + "\n"
 
 
@@ -423,6 +528,10 @@ def encoder(ir):
     kind = ir[0]
     if kind == "penum":
         return f"{camel(ir[1])}ToText"
+    if kind == "plist":
+        # a list is sent comma separated (style form, explode false)
+        inner = encoder(ir[1])
+        return "(commaList id)" if inner == "id" else f"(commaList {inner})"
     return {"Text": "id", "Int": "showInt", "Bool": "showBool"}[ir[1]]
 
 
@@ -473,10 +582,19 @@ def api(contract, hash_):
         result = hs_type(op["result"])
         result_paren = f"({result})" if " " in result else result
         args = [var(p["name"]) for p in required]
+        types = [hs_type(p["ir"]) for p in required]
+        body_arg = None
+        if op["body"]:
+            # the JSON request body, after the required parameters (Maybe when it is optional)
+            body_arg = var("body")
+            args.append(body_arg)
+            text = hs_type(op["body"]["ir"])
+            types.append(f"({text})" if " " in text else text)
         if len(set(args)) != len(args):
             fail(f"{op['id']}: two parameters have one name")
-        types = [hs_type(p["ir"]) for p in required]
         if optional:
+            if "params" in args:
+                fail(f"{op['id']}: a parameter is named params")
             exports += [f"{pname} (..)", f"default{pname}"]
             body += doc(f"The optional parameters of '{fname}'; start from 'default{pname}'.", raw=True)
             body.append(f"data {pname} = {pname}")
@@ -541,10 +659,16 @@ def api(contract, hash_):
                 body.append("          ]")
         body.append(f"      , operationAcceptsLanguage = {op['language']}")
         body.append(f"      , operationAcceptsImageAliases = {op['image_aliases']}")
+        if body_arg is None:
+            body.append("      , operationBody = Nothing")
+        elif op["body"]["ir"][0] == "maybe":
+            body.append(f"      , operationBody = fmap toJSON {body_arg}")
+        else:
+            body.append(f"      , operationBody = Just (toJSON {body_arg})")
         body.append("      }")
         body.append("")
     head = [
-        f"-- Generated by scripts/generate.py from schema/exponential-core.openapi.json (schema {hash_}).",
+        f"-- Generated by scripts/generate.py from schema/exponential-{CONTRACT}.openapi.json (schema {hash_}).",
         "-- Never edit this file: change the generator and run scripts/generate.sh.",
         "{-# LANGUAGE OverloadedStrings #-}",
         "",
@@ -553,17 +677,19 @@ def api(contract, hash_):
         "--",
         *summary_lines,
         "--",
-        "-- The required parameters are arguments; the optional ones are a record that starts from its",
+        "-- The required parameters are arguments, then the JSON request body (the record of its schema) of the",
+        "-- operations that take one; the optional parameters are a record that starts from its",
         "-- @default...Params@. The language and image aliases of the 'Client' are sent when an operation takes",
         "-- them and the parameters do not set their own.",
         "module ExponentialCMS.API",
         "  ( " + "\n  , ".join(exports),
         "  ) where",
         "",
-        "import Data.Aeson (Object)",
+        "import Data.Aeson (Object, Value, toJSON)",
+        "import qualified Data.Aeson.KeyMap as KM",
         "import Data.Text (Text)",
         "import Data.Time (UTCTime)",
-        "import ExponentialCMS.Internal.Request (Operation (..), perform, showBool, showInt)",
+        "import ExponentialCMS.Internal.Request (Operation (..), commaList, perform, showBool, showInt)",
         "import ExponentialCMS.Models",
         "import ExponentialCMS.Types (Client, Error, Response (..))",
         "",
@@ -580,11 +706,16 @@ def api(contract, hash_):
     head += ["  ]", ""]
     text = "\n".join(head + body).rstrip() + "\n"
     signatures = "\n".join(line for line in body if " :: " in line)
-    if not any(word in signatures for word in ("Object",)):
-        text = text.replace("import Data.Aeson (Object)\n", "")
+    aeson = [n for n in ("Object", "Value") if re.search(rf"\b{n}\b", signatures)]
+    if any("toJSON" in line for line in body):
+        aeson.append("toJSON")
+    text = text.replace("import Data.Aeson (Object, Value, toJSON)\n",
+                        f"import Data.Aeson ({', '.join(aeson)})\n" if aeson else "")
+    if "KM.KeyMap" not in signatures:
+        text = text.replace("import qualified Data.Aeson.KeyMap as KM\n", "")
     if "UTCTime" not in signatures:
         text = text.replace("import Data.Time (UTCTime)\n", "")
-    for helper in ("showBool", "showInt"):
+    for helper in ("commaList", "showBool", "showInt"):
         if text.count(helper) == 1:
             text = text.replace(f", {helper}", "").replace(f"{helper}, ", "")
     return text

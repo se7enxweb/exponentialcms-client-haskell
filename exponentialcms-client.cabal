@@ -1,6 +1,6 @@
 cabal-version: 2.2
 name:          exponentialcms-client
-version:       0.0.1
+version:       0.0.2
 synopsis:      Client of the Exponential CMS content REST API (generated)
 description:
   The Haskell client of the Exponential content REST API (@\/api\/content\/v1@), generated from the kernel's

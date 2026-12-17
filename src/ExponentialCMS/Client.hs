@@ -10,7 +10,7 @@
 -- >   let client = base {Exp.clientLanguage = Just "eng-GB"}
 -- >   answer <- Exp.listChildren client 2 Exp.defaultListChildrenParams {Exp.listChildrenLimit = Just 10}
 -- >   case answer of
--- >     Right page -> mapM_ (print . Exp.contentBaseName) (Exp.contentPageItems page)
+-- >     Right page -> mapM_ (print . Exp.contentName) (Exp.contentPageItems page)
 -- >     Left err -> print err
 module ExponentialCMS.Client
   ( -- * Making a client
@@ -19,6 +19,9 @@ module ExponentialCMS.Client
   , httpTransport
   , defaultUserAgent
   , clientVersion
+
+    -- * Resolving a URL alias
+  , resolve
 
     -- * Fields of a content
   , field
@@ -40,8 +43,8 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import qualified Data.Text.Encoding.Error as TEE
-import ExponentialCMS.API (schemaHash)
-import ExponentialCMS.Models (ContentBase (..))
+import ExponentialCMS.API (ResolvePathParams (..), defaultResolvePathParams, resolvePath, schemaHash)
+import ExponentialCMS.Models (Content (..))
 import ExponentialCMS.Types
 import qualified Network.HTTP.Client as HTTP
 import qualified Network.HTTP.Client.TLS as TLS
@@ -49,7 +52,7 @@ import qualified Network.HTTP.Types.Status as Status
 
 -- | The version of this client.
 clientVersion :: Text
-clientVersion = "0.0.1"
+clientVersion = "0.0.2"
 
 -- | The User-Agent a new client sends.
 defaultUserAgent :: Text
@@ -85,6 +88,7 @@ httpTransport manager raw = do
           { HTTP.method = TE.encodeUtf8 (rawMethod raw)
           , HTTP.requestHeaders = [(CI.mk (TE.encodeUtf8 k), TE.encodeUtf8 v) | (k, v) <- rawRequestHeaders raw]
           , HTTP.responseTimeout = HTTP.responseTimeoutMicro 30000000
+          , HTTP.requestBody = maybe (HTTP.RequestBodyLBS LBS.empty) HTTP.RequestBodyLBS (rawRequestBody raw)
           }
   response <- HTTP.httpLbs request manager
   pure
@@ -96,11 +100,18 @@ httpTransport manager raw = do
   where
     text = TE.decodeUtf8With TEE.lenientDecode
 
+-- | The content at a URL alias of the site (@GET \/resolve@): @resolve client "\/About-us"@. The address is sent
+-- as @urlAlias@ and as the deprecated @path@: current kernels take @urlAlias@, older ones require @path@. The
+-- client's language and image aliases are sent; 'resolvePath' takes the other parameters.
+resolve :: Client -> Text -> IO (Either Error Content)
+resolve client alias =
+  resolvePath client defaultResolvePathParams {resolvePathUrlAlias = Just alias, resolvePathPath = Just alias}
+
 -- | A field of a content, by its attribute identifier, as a type of the contract:
 -- @field "image" content :: Either String (Maybe Image)@. @Right Nothing@ when the content has no such field
 -- or it is empty; @Left@ when it is not that type.
-field :: FromJSON a => Text -> ContentBase -> Either String (Maybe a)
-field name content = case KM.lookup (Key.fromText name) (contentBaseFields content) of
+field :: FromJSON a => Text -> Content -> Either String (Maybe a)
+field name content = case KM.lookup (Key.fromText name) (contentFields content) of
   Nothing -> Right Nothing
   Just Null -> Right Nothing
   Just value -> fmap Just (parseEither parseJSON value)
