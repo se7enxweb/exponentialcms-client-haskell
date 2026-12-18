@@ -71,10 +71,10 @@ main = hspec $ do
     it "sends the path, the client's language, the token and the headers, and decodes the content" $ do
       (client, seen) <- fixture "content.json" >>= stubbed . ok
       content <- getContent client 57 defaultGetContentParams >>= expectRight
-      contentBaseName content `shouldBe` "Hello"
-      contentBaseLanguages content `shouldBe` ["eng-GB", "ger-DE"]
-      fmap locationId (contentBaseLocation content) `shouldBe` Just 59
-      contentBasePublished content `shouldBe` Just (UTCTime (fromGregorian 2026 12 4) 36000)
+      contentName content `shouldBe` "Hello"
+      contentLanguages content `shouldBe` ["eng-GB", "ger-DE"]
+      fmap locationId (contentLocation content) `shouldBe` Just 59
+      contentPublished content `shouldBe` Just (UTCTime (fromGregorian 2026 12 4) 36000)
       request <- sent seen
       rawMethod request `shouldBe` "GET"
       rawUrl request `shouldBe` "https://www.example.com/api/content/v1/content/57?lang=eng-GB"
@@ -147,12 +147,38 @@ main = hspec $ do
       (client, seen) <- fixture "content.json" >>= stubbed . ok
       _ <- getContentByRemoteId client "a b/c" defaultGetContentByRemoteIdParams >>= expectRight
       sent seen >>= (`shouldBe` "https://www.example.com/api/content/v1/content/remote/a%20b%2Fc?lang=eng-GB") . rawUrl
-      _ <- resolvePath client "/news/hello" defaultResolvePathParams >>= expectRight
-      sent seen >>= (`shouldBe` "https://www.example.com/api/content/v1/resolve?path=%2Fnews%2Fhello&lang=eng-GB") . rawUrl
+      _ <- resolve client "/news/hello" >>= expectRight
+      sent seen >>= (`shouldBe` "https://www.example.com/api/content/v1/resolve?urlAlias=%2Fnews%2Fhello&path=%2Fnews%2Fhello&lang=eng-GB") . rawUrl
+
+    it "sends a list parameter comma separated" $ do
+      (client, seen) <- stubbed (ok "{\"items\":[]}")
+      _ <- accessCheck client ["content/read", "content/edit"] defaultAccessCheckParams >>= expectRight
+      request <- sent seen
+      rawMethod request `shouldBe` "GET"
+      rawUrl request `shouldBe` "https://www.example.com/api/content/v1/access/check?functions=content%2Fread%2Ccontent%2Fedit"
+      rawRequestBody request `shouldBe` Nothing
+
+  describe "a write" $ do
+    it "sends the method and the JSON body" $ do
+      (client, seen) <- stubbed (ok "{\"status\":\"DONE\",\"contentId\":57,\"nodeId\":59,\"version\":null}")
+      moved <- editorialLocationMove client 59 (EditorialLocationMoveRequest 2) >>= expectRight
+      editorialContentResultNodeId moved `shouldBe` Just 59
+      editorialContentResultStatus moved `shouldBe` EditorialContentResultStatusDone
+      request <- sent seen
+      rawMethod request `shouldBe` "POST"
+      rawUrl request `shouldBe` "https://www.example.com/api/content/v1/editorial/locations/59/move"
+      rawRequestBody request `shouldBe` Just "{\"newParentNodeId\":2}"
+      lookup "Content-Type" (rawRequestHeaders request) `shouldBe` Just "application/json"
+
+    it "reads the problem details of a refused write" $ do
+      (client, _) <- stubbed (RawResponse 403 [("Content-Type", "application/problem+json")] (problem 403 "forbidden"))
+      err <- editorialLocationMove client 59 (EditorialLocationMoveRequest 2) >>= expectLeft
+      errorStatus err `shouldBe` 403
+      fmap problemCode (errorProblem err) `shouldBe` Just ProblemCodeForbidden
 
     it "sends no language to an operation that takes none" $ do
       (client, seen) <- fixture "version.json" >>= stubbed . ok
-      version <- getVersion client >>= expectRight
+      version <- getVersion client defaultGetVersionParams >>= expectRight
       versionGraphqlEnabled (versionGraphql version) `shouldBe` True
       versionClasses version `shouldBe` 95
       sent seen >>= (`shouldBe` "https://www.example.com/api/content/v1/version") . rawUrl
@@ -169,13 +195,13 @@ main = hspec $ do
 
     it "reads Retry-After of a 429" $ do
       (client, _) <- stubbed (RawResponse 429 [("Retry-After", "30")] (problem 429 "rate_limited"))
-      err <- listClasses client >>= expectLeft
+      err <- listClasses client defaultListClassesParams >>= expectLeft
       isRateLimited err `shouldBe` True
       errorRetryAfter err `shouldBe` Just 30
 
     it "keeps a body that is no problem" $ do
       (client, _) <- stubbed (RawResponse 502 [] "Bad Gateway")
-      err <- listClasses client >>= expectLeft
+      err <- listClasses client defaultListClassesParams >>= expectLeft
       errorStatus err `shouldBe` 502
       errorProblem err `shouldBe` Nothing
       errorBody err `shouldBe` "Bad Gateway"
@@ -189,7 +215,7 @@ main = hspec $ do
 
     it "reports a failed connection" $ do
       let client = mkClient (\_ -> ioError (userError "connection refused")) "https://www.example.com/api/content/v1"
-      err <- getVersion client >>= expectLeft
+      err <- getVersion client defaultGetVersionParams >>= expectLeft
       case err of
         TransportError {errorOperation = op} -> op `shouldBe` "getVersion"
         other -> expectationFailure (show other)

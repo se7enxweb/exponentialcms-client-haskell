@@ -27,11 +27,13 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import ExponentialCMS.Models (Problem (..), ProblemCode (..))
 
--- | A request as the 'Transport' sends it: the method, the complete URL and the headers.
+-- | A request as the 'Transport' sends it: the method, the complete URL, the headers and the body.
 data RawRequest = RawRequest
   { rawMethod :: !Text
   , rawUrl :: !Text
   , rawRequestHeaders :: ![(Text, Text)]
+  , rawRequestBody :: !(Maybe LBS.ByteString)
+  -- ^ The JSON request body, with its @Content-Type@ in the headers.
   }
   deriving (Show, Eq)
 

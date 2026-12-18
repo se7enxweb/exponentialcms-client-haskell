@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.0.2
+
+- Updated: The client is generated from the kernel's core contract `share/api/exponential-core.openapi.json`
+  (schema `32822b8b68a6`, published by se7enxweb/exponential since `d867300022`, before `da5fb4df49c5`), the read API with the editorial, media and access feature sets. The scripts take
+  `CONTRACT=core|extended` (default core).
+- Added: The operations of the editorial, media and access feature sets: drafts, versions, diff, locks, locations,
+  translations, approval, scheduling, preview tokens, uploads, image aliases and focal points, access checks.
+- Updated: `GET /resolve` takes `urlAlias`; `path` is deprecated and still accepted.
+- Updated: `Content` is one object schema instead of an `allOf`, every cacheable GET takes `If-None-Match`, and eztags
+  fields carry `<field>_tags`.
+- Added: `scripts/generate.py` generates every operation of the contract, GET, POST, PUT, PATCH and DELETE: a JSON request body is the record of its schema (`Maybe` when optional; a request record leaves out what is `Nothing`), sent as `application/json`; a list parameter is a list, sent comma separated. `RawRequest` carries the body (`rawRequestBody`).
+- Added: `resolve` sends the address as `urlAlias` and as the deprecated `path`, so that older kernels that require `path` still answer.
+- Updated: `Content` is its own record (`contentName`, `contentFields` ...) instead of a synonym of `ContentBase`; `field` takes a `Content`. When two records give one field name, the record with the longer name keeps it and the other's gets a `'` (`contentClassIdentifier'` of `Content`).
+- Updated: The generator reads the validation keywords, a `oneOf` of several shapes and a list of types (as `Value`), an object of typed values (as a `KeyMap`), and numbers an inline schema whose name is taken.
+
 ## 0.0.1
 
 - Added: The Haskell client of the content REST API `/api/content/v1`, generated from the kernel's core contract

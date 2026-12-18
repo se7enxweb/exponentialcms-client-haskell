@@ -2,8 +2,10 @@
 
 The Haskell client of the [Exponential](https://github.com/se7enxweb/exponential) content REST API
 (`/api/content/v1`), generated from the kernel's headless contract: the OpenAPI 3.1 document every installation serves
-at `/api/openapi.json` and the kernel keeps as `share/api/exponential-core.openapi.json` (copied to `schema/`, with
-its source commit and schema hash in `schema/SOURCE.json`).
+at `/api/openapi.json` and the kernel keeps as `share/api/exponential-core.openapi.json`, the read API with the
+editorial, media and access feature sets (copied to `schema/`, with its source commit and schema hash in
+`schema/SOURCE.json`). `CONTRACT=extended scripts/sync-contract.sh` and `CONTRACT=extended scripts/generate.sh` take
+the kernel's extended document of every feature set instead.
 
 On [http-client](https://hackage.haskell.org/package/http-client) and
 [http-client-tls](https://hackage.haskell.org/package/http-client-tls); a record with aeson instances (Generic
@@ -20,7 +22,7 @@ and opens a pull request.
 In the `build-depends` of your `.cabal` file (or `dependencies` of `package.yaml`):
 
 ```cabal
-build-depends: exponentialcms-client ^>=0.0.1
+build-depends: exponentialcms-client ^>=0.0.2
 ```
 
 GHC 9.4 or later. CI builds and tests GHC 9.4, 9.6, 9.8, 9.10 and 9.12 with cabal, and the Stackage LTS 22 with
@@ -40,12 +42,12 @@ main = do
   Right page <-
     Exp.listChildren client 2 Exp.defaultListChildrenParams
       {Exp.listChildrenLimit = Just 10, Exp.listChildrenSort = Just Exp.SortPublished}
-  mapM_ (print . Exp.contentBaseName) (Exp.contentPageItems page)
+  mapM_ (print . Exp.contentName) (Exp.contentPageItems page)
 
   answer <- Exp.getContent client 57 Exp.defaultGetContentParams
   case answer of
     Right content -> do
-      print (Exp.contentBaseName content)
+      print (Exp.contentName content)
       case Exp.field "image" content of
         Right (Just image) -> print (Exp.imageUrl image)
         _ -> pure ()
@@ -57,7 +59,15 @@ main = do
 - Every operation of the contract is a function of `ExponentialCMS.API`: the client, the required parameters, and
   (when the operation has optional ones) a record of them that starts from its `default...Params`
   (`listChildrenLimit`, `listChildrenCursor`, `listChildrenSort`, `getContentLang`, `getContentImageAliases`,
-  `getContentIfNoneMatch` ...). Enum parameters are sum types (`SortPublished`, `OrderDesc`).
+  `getContentIfNoneMatch` ...). Enum parameters are sum types (`SortPublished`, `OrderDesc`); a list parameter is a
+  list, sent comma separated (`accessCheck client ["content/read", "content/edit"] defaultAccessCheckParams`).
+- GET, POST, PUT, PATCH and DELETE: a JSON request body is the record of its schema, after the required parameters
+  (`Maybe` when it is optional), sent as `application/json` with what is `Nothing` left out:
+  `editorialLocationMove client 59 (EditorialLocationMoveRequest 2)`.
+- `resolve client "/About-us"` sends the address as `urlAlias` and as the deprecated `path`: current kernels take
+  `urlAlias`, older ones require `path`.
+- When two records give one field name, the record whose own name is longer keeps it and the other's gets a `'`
+  (`contentClassIdentifier` of `ContentClass`, `contentClassIdentifier'` of `Content`).
 - The `...WithMeta` variant of each function gives `Response {responseValue, responseMeta}`; the `Meta` has
   `metaEtag`, `metaSchema` (`X-Exponential-Schema`), `metaCacheTags`, `metaRequestId`, `metaRateLimitRemaining` and
   every header (`header "name" meta`).
@@ -69,7 +79,7 @@ main = do
   `problemDetail`, `problemRequestId`) when the body was one, `errorRetryAfter` and the body; `NotModified` (304);
   `DecodeError`; `TransportError`. `isNotFound`, `isRateLimited` and `isNotModified` answer the usual questions. It is
   an `Exception` too, for `either throwIO pure`.
-- The fields of a content are its JSON values keyed by the attribute identifier (`contentBaseFields`); `field` reads
+- The fields of a content are its JSON values keyed by the attribute identifier (`contentFields`); `field` reads
   one as a type of the contract (`Image`, `RichText`, `[ContentReference]` ...).
 - Dates and times are `UTCTime`s; enum values the client knows are constructors, and a value a newer installation
   sends stays as `...Unknown text`.
@@ -217,7 +227,7 @@ The same contract, generated for other platforms. The contract itself is describ
 
 ## Versions
 
-The first version is 0.0.1 (`version` in `exponentialcms-client.cabal`). A version is a tag `v<version>` on `main`;
+The first version was 0.0.1; the current one is the `version` in `exponentialcms-client.cabal`. A version is a tag `v<version>` on `main`;
 a published version is never changed or replaced. The supported GHC (9.4) only moves up in a new version.
 
 ## Licensing
