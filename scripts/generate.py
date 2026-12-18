@@ -395,6 +395,8 @@ def models(contract, hash_):
             for pname, _, _ in contract.types[name][1]:
                 candidates.setdefault(camel(name) + pascal(pname), []).append((name, pname))
     field_of, field_names = {}, set(candidates)
+    contract.field_names = field_names
+    MODEL_FIELDS.update(field_names)
     for fname, owners in candidates.items():
         owners.sort(key=lambda owner: -len(owner[0]))
         field_of[owners[0]] = fname
@@ -535,6 +537,18 @@ def encoder(ir):
     return {"Text": "id", "Int": "showInt", "Bool": "showBool"}[ir[1]]
 
 
+def param_field(op, p):
+    """The field of an optional parameter in the record of its operation: <operation><Parameter>, with a ' when a
+    record of the models has that field name (editorialInboxLimit is a field of EditorialInbox)."""
+    name = f"{camel(op['id'])}{pascal(p['name'])}"
+    while name in MODEL_FIELDS:
+        name += "'"
+    return name
+
+
+MODEL_FIELDS = set()
+
+
 def model_names(contract):
     """Every name ExponentialCMS.Models brings into scope, so an argument never shadows one."""
     names = set()
@@ -542,6 +556,7 @@ def model_names(contract):
         prefix = camel(name)
         if entry[0] == "record":
             names.update(prefix + pascal(pname) for pname, _, _ in entry[1])
+            names.update(getattr(contract, "field_names", set()))
             names.add(f"{prefix}JsonNames")
         elif entry[0] == "enum":
             names.update({f"{prefix}ToText", f"{prefix}FromText"})
@@ -599,7 +614,7 @@ def api(contract, hash_):
             body += doc(f"The optional parameters of '{fname}'; start from 'default{pname}'.", raw=True)
             body.append(f"data {pname} = {pname}")
             for i, p in enumerate(optional):
-                body.append(f"  {'{' if i == 0 else ','} {camel(op['id'])}{pascal(p['name'])} :: "
+                body.append(f"  {'{' if i == 0 else ','} {param_field(op, p)} :: "
                             f"{strict(('maybe', p['ir']))}")
                 body += doc(p["description"] or f"The {p['in']} parameter {p['name']}.", "    ", "^")
             body += ["  }", "  deriving (Show, Eq)", ""]
@@ -643,7 +658,7 @@ def api(contract, hash_):
                 enc = encoder(p["ir"])
                 value = var(p["name"]) if enc == "id" else f"({enc} {var(p['name'])})"
                 return f"({hs_string(p['name'])}, Just {value})"
-            getter = f"{camel(op['id'])}{pascal(p['name'])} params"
+            getter = f"{param_field(op, p)} params"
             enc = encoder(p["ir"])
             value = getter if enc == "id" else f"fmap {enc} ({getter})"
             return f"({hs_string(p['name'])}, {value})"
