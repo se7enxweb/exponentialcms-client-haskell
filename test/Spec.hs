@@ -178,7 +178,7 @@ main = hspec $ do
 
     it "sends no language to an operation that takes none" $ do
       (client, seen) <- fixture "version.json" >>= stubbed . ok
-      version <- getVersion client >>= expectRight
+      version <- getVersion client defaultGetVersionParams >>= expectRight
       versionGraphqlEnabled (versionGraphql version) `shouldBe` True
       versionClasses version `shouldBe` 95
       sent seen >>= (`shouldBe` "https://www.example.com/api/content/v1/version") . rawUrl
@@ -195,13 +195,13 @@ main = hspec $ do
 
     it "reads Retry-After of a 429" $ do
       (client, _) <- stubbed (RawResponse 429 [("Retry-After", "30")] (problem 429 "rate_limited"))
-      err <- listClasses client >>= expectLeft
+      err <- listClasses client defaultListClassesParams >>= expectLeft
       isRateLimited err `shouldBe` True
       errorRetryAfter err `shouldBe` Just 30
 
     it "keeps a body that is no problem" $ do
       (client, _) <- stubbed (RawResponse 502 [] "Bad Gateway")
-      err <- listClasses client >>= expectLeft
+      err <- listClasses client defaultListClassesParams >>= expectLeft
       errorStatus err `shouldBe` 502
       errorProblem err `shouldBe` Nothing
       errorBody err `shouldBe` "Bad Gateway"
@@ -215,7 +215,7 @@ main = hspec $ do
 
     it "reports a failed connection" $ do
       let client = mkClient (\_ -> ioError (userError "connection refused")) "https://www.example.com/api/content/v1"
-      err <- getVersion client >>= expectLeft
+      err <- getVersion client defaultGetVersionParams >>= expectLeft
       case err of
         TransportError {errorOperation = op} -> op `shouldBe` "getVersion"
         other -> expectationFailure (show other)
