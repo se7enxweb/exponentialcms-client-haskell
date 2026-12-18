@@ -782,9 +782,9 @@ data EditorialInboxParams = EditorialInboxParams
     -- ^ The query parameter role.
   , editorialInboxType :: !(Maybe Text)
     -- ^ A collaboration type (ezapprove ...).
-  , editorialInboxLimit :: !(Maybe Int)
+  , editorialInboxLimit' :: !(Maybe Int)
     -- ^ The query parameter limit.
-  , editorialInboxOffset :: !(Maybe Int)
+  , editorialInboxOffset' :: !(Maybe Int)
     -- ^ The query parameter offset.
   , editorialInboxIfNoneMatch :: !(Maybe Text)
     -- ^ The ETag of an answer the client has: 304 when it is still current.
@@ -816,8 +816,8 @@ editorialInboxWithMeta client params =
           [ ("status", fmap editorialInboxStatusToText (editorialInboxStatus params))
           , ("role", fmap editorialInboxRoleToText (editorialInboxRole params))
           , ("type", editorialInboxType params)
-          , ("limit", fmap showInt (editorialInboxLimit params))
-          , ("offset", fmap showInt (editorialInboxOffset params))
+          , ("limit", fmap showInt (editorialInboxLimit' params))
+          , ("offset", fmap showInt (editorialInboxOffset' params))
           ]
       , operationHeaders =
           [ ("If-None-Match", editorialInboxIfNoneMatch params)
@@ -970,9 +970,9 @@ editorialMyDraftsWithMeta client params =
 
 -- | The optional parameters of 'editorialDiff'; start from 'defaultEditorialDiffParams'.
 data EditorialDiffParams = EditorialDiffParams
-  { editorialDiffTo :: !(Maybe Int)
+  { editorialDiffTo' :: !(Maybe Int)
     -- ^ Default: the current version.
-  , editorialDiffLanguage :: !(Maybe Text)
+  , editorialDiffLanguage' :: !(Maybe Text)
     -- ^ Default: the object\'s main language.
   , editorialDiffIfNoneMatch :: !(Maybe Text)
     -- ^ The ETag of an answer the client has: 304 when it is still current.
@@ -1002,8 +1002,8 @@ editorialDiffWithMeta client objectId from params =
       , operationPath = ["editorial", "objects", showInt objectId, "diff"]
       , operationQuery =
           [ ("from", Just (showInt from))
-          , ("to", fmap showInt (editorialDiffTo params))
-          , ("language", editorialDiffLanguage params)
+          , ("to", fmap showInt (editorialDiffTo' params))
+          , ("language", editorialDiffLanguage' params)
           ]
       , operationHeaders =
           [ ("If-None-Match", editorialDiffIfNoneMatch params)
