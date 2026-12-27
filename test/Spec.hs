@@ -113,6 +113,13 @@ main = hspec $ do
       fmap (map contentReferenceId) related `shouldBe` Just [60]
       intro <- expectRight (field "intro" content :: Either String (Maybe RichText))
       fmap richTextText intro `shouldBe` Just (Just "Hi")
+      let tags = maybe [] richTextCustomTags intro
+          nested = concatMap richTextCustomTagChildren tags
+      map richTextCustomTagName tags `shouldBe` ["factbox"]
+      map richTextCustomTagAttributeValue (concatMap richTextCustomTagAttributes tags) `shouldBe` [Just "Facts"]
+      map richTextCustomTagName nested `shouldBe` ["note"]
+      map richTextCustomTagTag nested `shouldBe` [Nothing]
+      map richTextCustomTagText nested `shouldBe` [Just "Nested"]
       (field "empty" content :: Either String (Maybe Image)) `shouldBe` Right Nothing
       (field "missing" content :: Either String (Maybe Image)) `shouldBe` Right Nothing
       either (const True) (const False) (field "title" content :: Either String (Maybe Image)) `shouldBe` True
